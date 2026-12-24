@@ -1,0 +1,83 @@
+name: Newest versions
+
+# This repository can go months without a commit, and the CI/CD workflow only
+# runs on pushes and pull requests. Every week this one builds and tests the
+# package on the newest stable Python with the newest dependencies, which is
+# what a new user gets. A failure opens one issue, and the issue closes itself
+# once the check passes again.
+
+on:
+  schedule:
+    - cron: "17 14 * * 2" # Tuesdays 14:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/newest-versions.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  newest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_PYTHON_PREFERENCE: only-managed # not the runner's older system Python
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install the newest stable Python
+        run: uv python install
+
+      - name: Install the package with the newest dependencies
+        run: |
+          uv sync --upgrade
+          uv run --no-sync python --version
+          uv pip list
+
+      - name: Run tests
+        run: uv run --no-sync pytest
+
+      - name: Build the package
+        run: uv build
+
+  report:
+    needs: newest
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Open or close the issue
+        env:
+          RESULT: ${{ needs.newest.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Fails with the newest Python or dependencies
+        run: |
+          open=$(gh issue list --state open --author "app/github-actions" --json number,title \
+            --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+
+          if [ "$RESULT" = "success" ] && [ -n "$open" ]; then
+            gh issue close "$open" --comment "The check passes again: $RUN_URL"
+          elif [ "$RESULT" = "failure" ] && [ -z "$open" ]; then
+            gh issue create --title "$TITLE" --body "The weekly check failed: $RUN_URL
+
+          The log lists the versions it used. If the failure looks temporary, such as a download error, run the **Newest versions** workflow again. Otherwise the package needs a fix and a patch release. This issue closes itself once the check passes."
+          fi
+
+      # GitHub turns off scheduled workflows in a public repository after 60
+      # days without activity. Enabling the workflow again is meant to restart
+      # that count; GitHub doesn't document this, so a failure here is ignored.
+      - name: Keep the schedule on
+        if: always()
+        continue-on-error: true
+        run: gh api --method PUT "repos/$GH_REPO/actions/workflows/newest-versions.yml/enable"
