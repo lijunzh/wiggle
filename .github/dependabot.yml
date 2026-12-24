@@ -1,11 +1,25 @@
 version: 2
+# Maintenance mode: one round of updates a month, grouped into one PR so that
+# updates to the same file don't block each other. The cooldown skips versions
+# younger than a week, so a compromised release has time to be caught before it
+# auto-merges. Security updates follow neither the schedule nor the cooldown.
 updates:
-  - package-ecosystem: "uv"
-    directory: "/"
+  - package-ecosystem: uv
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        update-types: [minor, patch]
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        update-types: [minor, patch]
